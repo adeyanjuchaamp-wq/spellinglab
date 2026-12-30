@@ -10,6 +10,7 @@ const SUBMISSION_DELAY_MS = 800;
 
 const appState = {
   wordLists: {},
+  wordLoadWarning: '',
   currentMode: 'home',
   activeStudent: '',
   activeClass: '',
@@ -107,24 +108,55 @@ function handleAnswerInputValidation(event) {
   }
 }
 
-function loadWords() {
-  const storedWords = localStorage.getItem(STORAGE_KEYS.wordLists);
-  if (storedWords) {
-    appState.wordLists = JSON.parse(storedWords);
-    return Promise.resolve(appState.wordLists);
+// Always check words.json so new classes are available even if Admin
+// has previously saved word lists in the browser.
+async function loadWords() {
+  let savedLists = {};
+  let fileLists = {};
+  appState.wordLoadWarning = '';
+
+  try {
+    const storedWords = localStorage.getItem(STORAGE_KEYS.wordLists);
+    if (storedWords) {
+      savedLists = validateWordLists(JSON.parse(storedWords));
+    }
+  } catch (error) {
+    console.warn('Could not read saved spelling lists:', error);
+    appState.wordLoadWarning = 'Saved word lists could not be read. Check the browser console.';
   }
 
-  return fetch('words.json')
-    .then(response => response.json())
-    .then(data => {
-      appState.wordLists = data;
-      return data;
-    })
-    .catch(error => {
-      console.error('Error loading words:', error);
-      appState.wordLists = {};
-      return {};
-    });
+  try {
+    const response = await fetch('words.json', { cache: 'no-store' });
+    if (!response.ok) {
+      throw new Error(`words.json returned HTTP ${response.status}`);
+    }
+    fileLists = validateWordLists(await response.json());
+  } catch (error) {
+    console.error('Error loading words.json:', error);
+    appState.wordLoadWarning = Object.keys(savedLists).length
+      ? 'Showing saved word lists. Check words.json or the local server to load new classes.'
+      : 'Could not load words.json. Check the file syntax and run the app through a local server.';
+  }
+
+  // Newly added JSON classes are included. Previously saved Admin lists
+  // take precedence for existing classes, including custom classes.
+  appState.wordLists = { ...fileLists, ...savedLists };
+  return appState.wordLists;
+}
+
+function validateWordLists(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('Word lists must be an object mapping class names to word arrays.');
+  }
+
+  const entries = Object.entries(data);
+  for (const [className, words] of entries) {
+    if (!className.trim() || !Array.isArray(words) ||
+        words.some(word => typeof word !== 'string')) {
+      throw new Error(`Invalid word list for "${className}".`);
+    }
+  }
+  return data;
 }
 
 function saveWordListsToStorage() {
@@ -852,6 +884,7 @@ function updateHomeSummary() {
 
   if (!className) {
     summary.innerHTML = '<div class="summary-title">Ready to start</div><p>Select a class to begin.</p>';
+    appendWordLoadWarning(summary);
     return;
   }
 
@@ -864,6 +897,15 @@ function updateHomeSummary() {
     <div class="summary-title">${studentName} · ${className}</div>
     <p>${totalWords} words available · ${attemptedWords} words attempted · ${missedWords} with mistakes · ${recentTests} recent tests</p>
   `;
+  appendWordLoadWarning(summary);
+}
+
+function appendWordLoadWarning(summary) {
+  if (!appState.wordLoadWarning) return;
+  const warning = document.createElement('p');
+  warning.className = 'error-text';
+  warning.textContent = appState.wordLoadWarning;
+  summary.appendChild(warning);
 }
 
 function resetSessionFlow() {
