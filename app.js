@@ -1,5 +1,8 @@
 const STORAGE_KEYS = {
   wordLists: 'spellingLabWordLists',
+  sourceWordLists: 'spellingLabSourceWordLists',
+  wordOverrides: 'spellingLabWordOverridesV3',
+  legacyBackup: 'spellingLabLegacyWordListsBackupV3',
   profiles: 'spellingLabProfiles',
   voiceName: 'spellingLabVoiceName'
 };
@@ -8,8 +11,63 @@ const ADMIN_USER = 'admin';
 const ADMIN_PASS = 'password123';
 const SUBMISSION_DELAY_MS = 800;
 
+// Year 3 fallback: keeps the class available when words.json cannot be loaded
+// or does not yet contain the class. Valid file / Admin lists override it.
+const YEAR_3_FALLBACK = [
+  "accident", "accidentally", "actual", "actually", "address",
+  "although", "answer", "appear", "arrive", "believe",
+  "bicycle", "breath", "breathe", "build", "business",
+  "busy", "calendar", "caught", "centre", "century",
+  "certain", "circle", "complete", "consider", "continue",
+  "decide", "describe", "different", "difficult", "disappear",
+  "early", "earth", "eight", "eighth", "enough",
+  "exercise", "experience", "experiment", "extreme", "famous",
+  "favourite", "February", "forward", "forwards", "fruit",
+  "grammar", "group", "guard", "guide", "heard",
+  "heart", "height", "history", "imagine", "important",
+  "increase", "interest", "island", "knowledge", "learn",
+  "length", "library", "material", "medicine", "mention",
+  "minute", "natural", "naughty", "notice", "occasion",
+  "occasionally", "often", "opposite", "ordinary", "particular",
+  "peculiar", "perhaps", "popular", "position", "possess",
+  "possession", "possible", "potatoes", "pressure", "probably",
+  "promise", "purpose", "quarter", "question", "recent",
+  "regular", "reign", "remember", "sentence", "separate",
+  "special", "straight", "strange", "strength", "suppose",
+  "surprise", "therefore", "though", "thought", "through",
+  "various", "weight", "woman", "women"
+];
+
+// Known Year 6 list used only when no newer official copy is available.
+const YEAR_6_FALLBACK = [
+  "accommodate", "accompany", "according", "achieve", "aggressive",
+  "amateur", "ancient", "apparent", "appreciate", "attached",
+  "available", "average", "awkward", "bargain", "bruise",
+  "category", "cemetery", "committee", "communicate", "community",
+  "competition", "conscience", "conscious", "controversy", "convenience",
+  "correspond", "criticise", "curiosity", "definite", "desperate",
+  "determined", "develop", "dictionary", "disastrous", "embarrass",
+  "environment", "equip", "equipped", "equipment", "especially",
+  "exaggerate", "excellent", "existence", "explanation", "familiar",
+  "foreign", "forty", "frequently", "government", "grammar",
+  "guarantee", "harass", "hindrance", "identity", "immediate",
+  "immediately", "individual", "interfere", "interrupt", "knowledge",
+  "language", "leisure", "lightning", "marvellous", "medicine",
+  "mischievous", "muscle", "necessary", "neighbour", "nuisance",
+  "occupy", "occur", "opportunity", "parliament", "persuade",
+  "physical", "prejudice", "privilege", "profession", "programme",
+  "pronunciation", "queue", "recognise", "recommend", "relevant",
+  "restaurant", "rhyme", "rhythm", "sacrifice", "secretary",
+  "shoulder", "signature", "sincere", "sincerely", "soldier",
+  "stomach", "sufficient", "suggest", "symbol", "system",
+  "temperature", "thorough", "twelfth", "variety", "vegetable",
+  "vehicle", "yacht"
+];
+
 const appState = {
   wordLists: {},
+  sourceWordLists: {},
+  wordOverrides: {},
   wordLoadWarning: '',
   currentMode: 'home',
   activeStudent: '',
@@ -108,40 +166,102 @@ function handleAnswerInputValidation(event) {
   }
 }
 
-// Always check words.json so new classes are available even if Admin
-// has previously saved word lists in the browser.
+// Official JSON data is authoritative over unversioned legacy browser snapshots.
+// Deliberate Admin edits made in this version are tied to the source list used
+// when they were saved, so they cannot silently mask a later curriculum update.
 async function loadWords() {
-  let savedLists = {};
-  let fileLists = {};
   appState.wordLoadWarning = '';
+  let savedLists = {};
+  let cachedSource = {};
+  let fileLists = null;
+  let savedRaw = null;
 
   try {
-    const storedWords = localStorage.getItem(STORAGE_KEYS.wordLists);
-    if (storedWords) {
-      savedLists = validateWordLists(JSON.parse(storedWords));
-    }
+    savedRaw = localStorage.getItem(STORAGE_KEYS.wordLists);
+    if (savedRaw) savedLists = validateWordLists(JSON.parse(savedRaw));
+    const previousSource = localStorage.getItem(STORAGE_KEYS.sourceWordLists);
+    if (previousSource) cachedSource = validateWordLists(JSON.parse(previousSource));
   } catch (error) {
     console.warn('Could not read saved spelling lists:', error);
-    appState.wordLoadWarning = 'Saved word lists could not be read. Check the browser console.';
+    appState.wordLoadWarning = 'Some saved word lists could not be read.';
   }
+
+  // Retain the old snapshot before promoting current official class lists.
+  // This is a backup, not an active override.
+  try {
+    if (savedRaw && !localStorage.getItem(STORAGE_KEYS.legacyBackup) &&
+        !localStorage.getItem(STORAGE_KEYS.wordOverrides)) {
+      localStorage.setItem(STORAGE_KEYS.legacyBackup, savedRaw);
+    }
+  } catch (error) {
+    console.warn('Could not back up legacy word lists:', error);
+  }
+
+  appState.wordOverrides = readWordOverrides();
 
   try {
     const response = await fetch('words.json', { cache: 'no-store' });
-    if (!response.ok) {
-      throw new Error(`words.json returned HTTP ${response.status}`);
-    }
+    if (!response.ok) throw new Error(`words.json returned HTTP ${response.status}`);
     fileLists = validateWordLists(await response.json());
+    try {
+      localStorage.setItem(STORAGE_KEYS.sourceWordLists, JSON.stringify(fileLists));
+    } catch (error) {
+      console.warn('Could not cache the official word lists:', error);
+    }
   } catch (error) {
     console.error('Error loading words.json:', error);
-    appState.wordLoadWarning = Object.keys(savedLists).length
-      ? 'Showing saved word lists. Check words.json or the local server to load new classes.'
-      : 'Could not load words.json. Check the file syntax and run the app through a local server.';
+    appState.wordLoadWarning = 'Could not load words.json. Using the latest available saved and built-in word lists.';
   }
 
-  // Newly added JSON classes are included. Previously saved Admin lists
-  // take precedence for existing classes, including custom classes.
-  appState.wordLists = { ...fileLists, ...savedLists };
+  appState.sourceWordLists = {
+    'Year 3': [...YEAR_3_FALLBACK],
+    'Year 6': [...YEAR_6_FALLBACK],
+    ...(fileLists === null ? cachedSource : fileLists)
+  };
+
+  // Preserve custom classes, but use the current official lists for built-in
+  // classes rather than the unversioned legacy saved snapshots.
+  appState.wordLists = { ...savedLists, ...appState.sourceWordLists };
+  const supersededEdits = [];
+
+  for (const [className, override] of Object.entries(appState.wordOverrides)) {
+    if (override.base === getSourceSignature(className)) {
+      appState.wordLists[className] = [...override.words];
+    } else {
+      // Keep the earlier Admin edit in storage for recovery, but do not
+      // allow it to hide an updated official word list.
+      supersededEdits.push(className);
+    }
+  }
+
+  if (supersededEdits.length) {
+    const message = 'Updated official word lists loaded for: ' +
+      supersededEdits.join(', ') + '. Earlier Admin edits remain saved for recovery.';
+    appState.wordLoadWarning = [appState.wordLoadWarning, message].filter(Boolean).join(' ');
+  }
   return appState.wordLists;
+}
+
+function getSourceSignature(className) {
+  return Object.prototype.hasOwnProperty.call(appState.sourceWordLists, className)
+    ? JSON.stringify(appState.sourceWordLists[className])
+    : null;
+}
+
+function readWordOverrides() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.wordOverrides);
+    if (!raw) return {};
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+    return Object.fromEntries(Object.entries(data).filter(([name, item]) =>
+      name.trim() && item && (item.base === null || typeof item.base === 'string') &&
+      Array.isArray(item.words) && item.words.every(word => typeof word === 'string')
+    ));
+  } catch (error) {
+    console.warn('Could not read Admin word-list changes:', error);
+    return {};
+  }
 }
 
 function validateWordLists(data) {
@@ -159,7 +279,14 @@ function validateWordLists(data) {
   return data;
 }
 
-function saveWordListsToStorage() {
+function saveWordListsToStorage(className) {
+  // Track only the class that Admin deliberately changed, with the official
+  // source version that was current at the time of the change.
+  appState.wordOverrides[className] = {
+    base: getSourceSignature(className),
+    words: [...appState.wordLists[className]]
+  };
+  localStorage.setItem(STORAGE_KEYS.wordOverrides, JSON.stringify(appState.wordOverrides));
   localStorage.setItem(STORAGE_KEYS.wordLists, JSON.stringify(appState.wordLists));
 }
 
@@ -1013,7 +1140,7 @@ function addAdminClass() {
   appState.selectedAdminClass = className;
   if (input) input.value = '';
 
-  saveWordListsToStorage();
+  saveWordListsToStorage(className);
   populateClassSelects();
   setupAdminClasses();
   const adminSelect = document.getElementById('classSelectAdmin');
@@ -1038,7 +1165,7 @@ function saveWords() {
   if (!editor || !appState.selectedAdminClass) return;
 
   appState.wordLists[appState.selectedAdminClass] = dedupeWords(editor.value.split(','));
-  saveWordListsToStorage();
+  saveWordListsToStorage(appState.selectedAdminClass);
   populateClassSelects();
   updateHomeSummary();
   alert('Words saved successfully on this device.');
