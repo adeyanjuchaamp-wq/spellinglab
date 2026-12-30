@@ -1,4 +1,32 @@
 {
+ "Year 1": [
+  "a", "are", "ask", "be", "by",
+  "come", "do", "friend", "full", "go",
+  "has", "he", "here", "his", "house",
+  "I", "is", "love", "me", "my",
+  "no", "of", "once", "one", "our",
+  "pull", "push", "put", "said", "says",
+  "school", "she", "so", "some", "the",
+  "there", "they", "to", "today", "was",
+  "we", "were", "where", "you", "your"
+],
+
+ "Year 2": [
+  "after", "again", "any", "bath", "beautiful",
+  "because", "behind", "both", "break", "busy",
+  "child", "children", "Christmas", "class", "climb",
+  "clothes", "cold", "could", "door", "even",
+  "every", "everybody", "eye", "fast", "father",
+  "find", "floor", "friend", "gold", "grass",
+  "great", "half", "hold", "hour", "improve",
+  "kind", "last", "many", "mind", "money",
+  "most", "move", "Mr", "Mrs", "old",
+  "once", "only", "parents", "pass", "past",
+  "path", "people", "plant", "poor", "pretty",
+  "prove", "school", "should", "steak", "sugar",
+  "sure", "told", "water", "who", "whole",
+  "wild", "would"
+],
  "Year 3": [
   "accident", "accidentally", "actual", "actually", "address",
   "although", "answer", "appear", "arrive", "believe",
